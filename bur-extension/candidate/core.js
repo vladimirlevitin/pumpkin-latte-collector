@@ -1,11 +1,11 @@
-/* FB Bur core 0.5.34.3-alpha; offline-testable, no Facebook API bypass. */
+/* FB Bur core 0.5.34.4-alpha; offline-testable, no Facebook API bypass. */
 (function(root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FBBurCore = api;
 })(typeof window !== 'undefined' ? window : globalThis, function() {
   'use strict';
-  const collector='fb-group-bur/0.5.34.3-alpha';
+  const collector='fb-group-bur/0.5.34.4-alpha';
   const clean = (s) => String(s || '').replace(/\u00a0/g,' ').replace(/\r\n/g,'\n').replace(/[ \t]+/g,' ').replace(/\n[ \t]*/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
   const cut = (s,n=40000) => clean(s).slice(0,n);
   const IDPAT=/(?:\/groups\/([^/?#]+)\/(?:posts|permalink)\/(\d+))|(?:[?&]story_fbid=(\d+))/;
@@ -519,7 +519,8 @@
     for(const el of root.querySelectorAll('[aria-label]')){
       const s=el.getAttribute('aria-label')||'';
       if(/реакц|reaction|нравится|like/i.test(s))continue;
-      const m=s.match(/(\d[\d\s .,]*)\s*(тыс|k\b|млн|m\b)?\.?\s*(?:comments?|комментари)/i);
+      // 0.5.34.4: a name ending in digits ("GreenParrot6263, 10 комментариев") must not merge with the total.
+      const m=s.match(/(?:^|[^\d.,])(\d{1,3}(?:[\s.,]\d{3})+|\d+(?:[.,]\d+)?)\s*(тыс|k\b|млн|m\b)?\.?\s*(?:comments?|комментари)/i);
       if(!m)continue;
       if(m[2])return null; // "1,2 тыс." - not an exact number
       const n=parseInt(m[1].replace(/[^\d]/g,''),10);

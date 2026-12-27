@@ -14,6 +14,8 @@ def page_with(btn):
 cases = [
   ('<div role="button" aria-label="Comment on Misha Roo\'s post, 33 comments"><span>33</span></div>', 33),
   ('<div role="button" aria-label="Комментировать публикацию Misha Roo, 1 234 комментария"></div>', 1234),
+  ('<div role="button" aria-label="Комментировать публикацию GreenParrot6263, 10 комментариев"></div>', 10),
+  ('<div role="button" aria-label="Комментировать публикацию Misha Roo, 135 комментариев"></div>', 135),
   ('<div role="button" aria-label="Комментарии: 1,2 тыс. комментариев"></div>', None),
   ('<div role="button" aria-label="Comment on Misha Roo\'s post"></div>', None),
 ]

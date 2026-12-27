@@ -1,4 +1,4 @@
-/* FB Bur 0.5.34.3-alpha: feed-order observations + structured comment threads + live page identity. */
+/* FB Bur 0.5.34.4-alpha: feed-order observations + structured comment threads + live page identity. */
 (() => {
 'use strict';
 if(window.__burCollector0524)return;window.__burCollector0524=true;
@@ -98,10 +98,29 @@ async function harvestOwnedCommentDialog(dialog,job,expected){
  if(dialog?.isConnected)blocked=true;
  return {comments:temp?.comments||[],paused,blocked};
 }
+// 0.5.34.4: in a narrow window Facebook lays the open post out in the page itself: the dialog box is one screen
+// high, its content overflows it, and the PAGE scrolls. Once scrolled, the box is above the viewport, so
+// F.detailDialog no longer sees it. Keep the verified dialog for this post while its content is still on screen.
+let keptDetail=null,keptDetailPost=null;
+const contentBottom=el=>{const r=el.getBoundingClientRect();return Math.max(r.bottom,r.top+(el.scrollHeight||0));};
+function postDialog(){
+ const id=getPostId(),found=F.detailDialog(document,window);
+ if(found){keptDetail=found;keptDetailPost=id;return found;}
+ if(keptDetail&&id&&keptDetailPost===id&&keptDetail.isConnected&&!keptDetail.closest('[aria-hidden="true"]')&&contentBottom(keptDetail)>0)return keptDetail;
+ keptDetail=null;keptDetailPost=null;return null;
+}
+// Scroll the page under an open post dialog, only while that dialog still has content below the screen.
+async function advancePostPage(dialog){
+ const vh=Math.max(1,Number(window.innerHeight)||700);
+ if(!dialog?.isConnected||contentBottom(dialog)<=vh+4)return {moved:false,tries:[]};
+ const before=Number(window.scrollY)||0;window.scrollBy(0,Math.max(280,Math.min(850,Math.round(vh*.65))));
+ await delay(170);const after=Number(window.scrollY)||0;
+ return {moved:after>before+4,tries:[{container:'post-page',before,after,moved:after>before+4}]};
+}
 async function handleObstruction(job,phase){
  const deep=job.stage==='deep',expected=deep?job.queue?.[job.index]:null,actual=deep?getPostId():null;
  if(deep&&actual!==expected)return false;
- const target=deep?F.detailDialog(document,window):null;
+ const target=deep?postDialog():null;
  const blocked=deep?F.deepObstruction(document,window,target):F.obstruction(document,window,target);
  if(!blocked)return false;
  await send('obstructed',{stage:job.stage,diagnostics:{...blocked,phase,current_url:location.href,target_found:Boolean(target)}});
@@ -231,7 +250,7 @@ async function deep(job){
   for(let i=0;i<MAX_DETAIL_CYCLES;i++){
    const refreshed=await send('status');if(!refreshed||refreshed.paused||refreshed.stage!=='deep'||refreshed.queue[refreshed.index]!==expected||refreshed.deepPhase==='NAVIGATING')return;
    if(i>0&&i%2===1)await tryHover(); // tooltip did not open first time (slow page): retry a few times
-   const modalRoot=F.detailDialog(document,window);
+   const modalRoot=postDialog();
    // 0.5.34: "Страница сейчас недоступна" inside the post dialog: ask the worker to reload the tab instead of waiting out all cycles.
    if(!combined?.comments?.length&&unavailableOnPage()){await send('deepUnavailable',{id:expected,cycle:i});return;}
    const nodes=C.postNodes(document,null,{includeDialog:Boolean(modalRoot)}).filter(n=>!modalRoot||modalRoot.contains(n));
@@ -263,14 +282,15 @@ async function deep(job){
     }
    }
    if(await handleObstruction(job,'подробное извлечение после раскрытия'))return;
-   const activeRoot=F.detailDialog(document,window);
+   const activeRoot=postDialog();
    const cards=currentCards(job.group,{includeDialog:Boolean(activeRoot),modalRoot:activeRoot}).filter(p=>p.post_id===expected);
    const beforeCount=combined?.comments?.length||0;
    for(const p of cards)combined=C.mergePosts(combined,p,job.group);
    if(supplemental.length)combined=C.mergePosts(combined,{group:job.group,post_id:expected,permalink:C.canonicalUrl(job.group,expected),post_text:'',comments:supplemental,collector:C.collector},job.group);
    const newComments=(combined?.comments?.length||0)-beforeCount;
    if(combined){const progress=await send('deepProgress',{id:expected,post:withDate(combined),cycle:i,scrolled,expanded});if(progress?.paused||progress?.ignored||progress?.stage&&progress.stage!=='deep')return;}
-   const movement=activeRoot?await F.advanceDetail(document,window,delay):await F.advance(document,window,delay);
+   let movement=activeRoot?await F.advanceDetail(document,window,delay):await F.advance(document,window,delay);
+   if(activeRoot&&!movement.moved&&!movement.blocked)movement=await advancePostPage(activeRoot);
    if(movement.blocked){await send('obstructed',{stage:'deep',diagnostics:{...movement.blocked,phase:'подробное извлечение: прокрутка',current_url:location.href,target_found:Boolean(activeRoot)}});return;}
    if(movement.moved)scrolled++;
    unchanged=(newComments>0||newExpansions>0||movement.moved)?0:unchanged+1;
@@ -301,7 +321,7 @@ async function deep(job){
    await send('deepSnapshot',{post:withDate(combined),scrolled,expanded,fallback:'url_identity_existing_discovery',coverage:{diagnostic}});
    return;
   }
-  const finalModal=F.detailDialog(document,window);
+  const finalModal=postDialog();
   const finalNodes=C.postNodes(document,null,{includeDialog:Boolean(finalModal)}).filter(n=>(!finalModal||finalModal.contains(n))&&C.extractCard(n,job.group,location.href)?.post_id===expected);
   if(!finalNodes.length){const root=C.permalinkPostRoot(document,job.group,location.href);if(root&&C.extractCard(root,job.group,location.href)?.post_id===expected)finalNodes.push(root);}
   const remaining=C.expandVisible(finalNodes,Number.MAX_SAFE_INTEGER,'deep',true);
@@ -324,7 +344,7 @@ async function tick(){if(busy)return;busy=true;let again=false;try{
  else if(j.tabRole==='deep'&&j.stage==='deep')await deep(j);
  }catch(e){console.warn('FB Бур (задание сохранено):',String(e.message||e).slice(0,200));}finally{busy=false;if(again)setTimeout(tick,80);}}
 chrome.runtime.onMessage.addListener((msg,sender,reply)=>{
- if(msg?.type==='burPing'){reply({ready:true,version:'0.5.34.3-alpha',pruned:PRUNE.pruned,jsHeapMB:Math.round((performance?.memory?.usedJSHeapSize||0)/1048576),location:location.pathname,href:location.href,pageInstance:PAGE_INSTANCE,scrollY:Number(window.scrollY)||0,obstruction:F.obstruction(document,window),detailPost:Boolean(F.detailDialog(document,window))});return;}
+ if(msg?.type==='burPing'){reply({ready:true,version:'0.5.34.4-alpha',pruned:PRUNE.pruned,jsHeapMB:Math.round((performance?.memory?.usedJSHeapSize||0)/1048576),location:location.pathname,href:location.href,pageInstance:PAGE_INSTANCE,scrollY:Number(window.scrollY)||0,obstruction:F.obstruction(document,window),detailPost:Boolean(F.detailDialog(document,window))});return;}
  if(msg?.type==='burCheckpointGet'){const group=groupFromURL();if(!group||msg.group!==group){reply({post_id:null});return;}reply({post_id:localStorage.getItem('fb-bur-checkpoint-v3:'+group)||null});return;}
  if(msg?.type==='burCheckpointSet'){const group=groupFromURL();if(!group||msg.group!==group){reply({ok:false});return;}const key='fb-bur-checkpoint-v3:'+group;if(msg.post_id)localStorage.setItem(key,String(msg.post_id));else localStorage.removeItem(key);reply({ok:true});return;}
  if(msg?.type==='burHistoryGet'){const group=groupFromURL();if(!group||msg.group!==group){reply({ids:[]});return;}try{const raw=JSON.parse(localStorage.getItem('fb-bur-history-v1:'+group)||'[]');reply({ids:Array.isArray(raw)?raw.filter(x=>/^\d{8,30}$/.test(String(x))).slice(-50000):[]});}catch{reply({ids:[]});}return;}
