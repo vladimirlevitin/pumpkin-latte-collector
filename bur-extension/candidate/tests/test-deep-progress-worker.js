@@ -19,13 +19,18 @@ const message=ids=>({id:p(10).post_id,post:{...p(10),comments:ids.map(comment)}}
   j=await extCall('status');await extCall('deepExpanding',{id:j.queue[j.index]},deepSender(j));
   await extCall('deepPassEnd',{...message([3]),scrolled:0,coverage:{settled:false,remaining_controls:1,known_incomplete:true}},deepSender(j));
  }
- j=await extCall('status');assert.equal(j.stage,'stalled');assert.equal(j.index,0);assert.equal(j.deepDone,0);
+ // 0.5.34.2: no pause — the post becomes a Deep error, comments stay, the next post starts.
+ j=await extCall('status');assert.equal(j.stage,'deep');assert.equal(j.paused,false);assert.equal(j.index,1);assert.equal(j.deepErrors,1);
+ let row=posts.get('backpackIL|post:'+p(10).post_id);assert.equal(row.comments.length,3);assert.match(row.deep.error,/discussion_not_expanded/);
  assert.equal((await extCall('archiveStatus',{group:j.group})).tail,null);
- await extCall('resume',{tabId:5,url:tabs.get(5).url});j=await extCall('status');
- await extCall('deepSnapshot',{...message([4]),coverage:{settled:true,remaining_controls:0,known_incomplete:false}},deepSender(j));
- assert.equal(posts.get('backpackIL|post:'+p(10).post_id).comments.length,4);
- j=await extCall('status');assert.equal(j.index,1);assert.equal(j.deepDone,1);await deepAll();
- j=await extCall('status');assert.equal(j.stage,'exporting');assert.equal(j.deepDone,5);
- assert.equal((await extCall('archiveStatus',{group:j.group})).tail,null,'progress/Deep completion does not commit the export boundary');
- console.log('PASS durable Deep snapshots, foreign sender rejection, pause/restart retention, multi-pass continuation without index advance, safe no-gain stall and final union of virtualized comment slices');
+ await deepAll();j=await extCall('status');assert.equal(j.stage,'exporting');
+ const done=async n=>extCall('exportComplete',{batchNumber:1,sessionId:j.id,sha256:String(n).repeat(64),downloadId:20+n,filename:'b'+n+'.json'},{tab:{id:j.exportTabId,url:'chrome-extension://test/export.html'},url:'chrome-extension://test/export.html'});
+ await done(1);j=await extCall('status');assert.equal(j.stage,'deep','one automatic retry');assert.deepEqual(j.queue,[p(10).post_id]);
+ await extCall('deepExpanding',{id:j.queue[0]},deepSender(j));
+ await extCall('deepPassEnd',{...message([4]),scrolled:0,coverage:{settled:true,known_incomplete:true}},deepSender(j));
+ j=await extCall('status');assert.equal(j.stage,'exporting');
+ await done(2);j=await extCall('status');assert.equal(j.stage,'exporting');assert.equal(j.paused,false);assert.deepEqual(j.autoSkipped,[p(10).post_id]);
+ row=posts.get('backpackIL|post:'+p(10).post_id);assert.equal(row.comments.length,4);assert.equal(row.deep.skipped_auto,true);
+ await done(3);j=await extCall('status');assert.equal(j.batchNumber,2);assert.equal(j.stage,'discover');
+ console.log('PASS durable Deep snapshots, foreign sender rejection, pause/restart retention, multi-pass continuation without index advance, no-gain post skipped without a pause and final union of virtualized comment slices');
 })().catch(error=>{console.error(error);process.exitCode=1;});

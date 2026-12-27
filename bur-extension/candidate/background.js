@@ -1,9 +1,9 @@
-/* FB Bur 0.5.34.1-alpha. List mode (Deep for pasted post links) + continuous feed identity: same document resumes in place; checkpoint recovery only after real feed loss. */
+/* FB Bur 0.5.34.2-alpha. List mode (Deep for pasted post links) + continuous feed identity: same document resumes in place; checkpoint recovery only after real feed loss. */
 importScripts('core.js','archive-state.js');
 const C=globalThis.FBBurCore,A=globalThis.FBBurArchive;
 const JOB_LITE_KEY='burCollectorJobLite-v1';
 const DB='bur-collector-v05', DBVER=1,JOB_KEY='burCollectorJob-v0520',CHECKPOINT_KEY='burCollectorCheckpoints-v0520',HISTORY_KEY='burCollectorHistory-v0520',RECEIPT_KEY='burCollectorExportReceipts-v1',ARCHIVE_KEY='burCollectorArchives-v1',SAVED_JOB_KEY='burCollectorSavedJobs-v1',ALARM='bur-collector-watchdog';
-const VERSION='0.5.34.1-alpha',AUTO_DEEP_RETRIES=1,MAX_UNAVAILABLE_RELOADS=3,UNAVAILABLE_RELOAD_DELAYS=[4000,8000,15000],CHECKPOINT_ALGORITHM='continuous_feed_v4',HISTORY_LIMIT=50000,now=()=>Date.now();
+const VERSION='0.5.34.2-alpha',AUTO_DEEP_RETRIES=1,MAX_UNAVAILABLE_RELOADS=3,UNAVAILABLE_RELOAD_DELAYS=[4000,8000,15000],CHECKPOINT_ALGORITHM='continuous_feed_v4',HISTORY_LIMIT=50000,now=()=>Date.now();
 const historyCache=new Map(),confirmedCache=new Map();
 const DEFAULTS={maxPosts:50,maxSteps:15000};
 function groupOf(url){try{const u=new URL(url);if(!['www.facebook.com','web.facebook.com'].includes(u.hostname))return null;return decodeURIComponent(u.pathname.match(/^\/groups\/([^/]+)/)?.[1]||'')||null;}catch{return null;}}
@@ -536,7 +536,12 @@ async function endDeepPass(msg,sender){
  const gained=deepSignature(row)!==j.deepPassStartHash||Number(msg.scrolled)>0;
  j.deepNoGainPasses=gained?0:(j.deepNoGainPasses||0)+1;j.deepPhase='READY';j.deepCoverage=msg.coverage||null;
  if((msg.coverage?.settled&&msg.coverage?.known_incomplete||j.deepNoGainPasses>=3)&&j.runMode==='list')return finishListPartial(j,row,msg.coverage);
- if(msg.coverage?.settled&&msg.coverage?.known_incomplete||j.deepNoGainPasses>=3)return stall(j,'Обсуждение ещё не раскрыто полностью; промежуточные данные сохранены, граница не сдвинута',{coverage:msg.coverage||null,passes:j.deepPasses},'deep');
+ // 0.5.34.2: one discussion that will not expand no longer pauses the run. It counts as a Deep error (gathered
+ // comments stay); the end-of-batch flow retries it once and then skips it, like any other Deep error.
+ if(msg.coverage?.settled&&msg.coverage?.known_incomplete||j.deepNoGainPasses>=3){
+  await setJob(j);
+  return failDeep({id:j.queue[j.index],error:'Deep incomplete: discussion_not_expanded',details:{coverage:msg.coverage||null,passes:j.deepPasses,comments:row?.comments?.length||0}},sender);
+ }
  j.note='Сохраняю длинное обсуждение: проход '+j.deepPasses+', комментариев '+(row?.comments?.length||0)+'. Тот же пост продолжается.';
  await setJob(j);await notifyTab(deepId(j));return {continue:true,comment_count:row?.comments?.length||0};
 }
