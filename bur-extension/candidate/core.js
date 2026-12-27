@@ -1,11 +1,11 @@
-/* FB Bur core 0.5.34.2-alpha; offline-testable, no Facebook API bypass. */
+/* FB Bur core 0.5.34.3-alpha; offline-testable, no Facebook API bypass. */
 (function(root, factory) {
   const api = factory();
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   root.FBBurCore = api;
 })(typeof window !== 'undefined' ? window : globalThis, function() {
   'use strict';
-  const collector='fb-group-bur/0.5.34.2-alpha';
+  const collector='fb-group-bur/0.5.34.3-alpha';
   const clean = (s) => String(s || '').replace(/\u00a0/g,' ').replace(/\r\n/g,'\n').replace(/[ \t]+/g,' ').replace(/\n[ \t]*/g,'\n').replace(/\n{3,}/g,'\n\n').trim();
   const cut = (s,n=40000) => clean(s).slice(0,n);
   const IDPAT=/(?:\/groups\/([^/?#]+)\/(?:posts|permalink)\/(\d+))|(?:[?&]story_fbid=(\d+))/;
@@ -634,7 +634,10 @@
     const visible=el=>{if(!el?.isConnected||el.closest('[aria-hidden="true"]'))return false;const s=view.getComputedStyle(el),r=el.getBoundingClientRect();return s.display!=='none'&&s.visibility!=='hidden'&&Number(s.opacity)!==0&&r.width>0&&r.height>0;};
     const label=el=>clean(el.getAttribute('aria-label')||el.innerText||el.textContent||'');
     const all=/^(?:All comments|Все комментарии|כל התגובות)$/iu;
-    const sorted=/^(?:Most relevant|Top comments|Newest|Наиболее актуальные|Самые актуальные|Сначала новые|הרלוונטיות ביותר|החדשות ביותר)$/iu;
+    const sorted=/^(?:Most relevant|Top comments|Newest|Наиболее актуальные|Самые актуальные|Новые|Сначала новые|הרלוונטיות ביותר|החדשות ביותר)$/iu;
+    // 0.5.34.3: Facebook menu options may carry a description under the title, so an option is recognised
+    // by its first line. The menu may also render later than the first 450 ms.
+    const title=el=>label(el).split('\n')[0].trim();
     const sortControls=()=>[...root.querySelectorAll('button,[role="button"]')].filter(el=>visible(el)&&el.getAttribute('aria-haspopup')==='menu'&&(all.test(label(el))||sorted.test(label(el))));
     const controls=sortControls();
     if(!controls.length)return {status:'not_exposed',verified:false};
@@ -650,13 +653,19 @@
     const closeOwn=()=>{if(control.isConnected&&control.getAttribute('aria-expanded')==='true')control.click();};
     const fail=(status,extra={})=>{closeOwn();return {status,verified:false,known_incomplete:true,...extra};};
     if(await stopped())return fail('paused',{paused:true});
-    const id=control.getAttribute('aria-controls'),linked=id?doc.getElementById(id):null;
-    const fresh=menus().filter(el=>!prior.has(el));
-    const candidates=linked&&fresh.includes(linked)?[linked]:id?[]:fresh;
-    if(candidates.length!==1)return fail('unowned_menu');
-    const menu=candidates[0];
-    const options=[...menu.querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"],button')].filter(el=>visible(el)&&all.test(label(el)));
-    if(options.length!==1)return fail('missing_all_option');
+    const look=()=>{
+      const id=control.getAttribute('aria-controls'),linked=id?doc.getElementById(id):null;
+      const fresh=menus().filter(el=>!prior.has(el));
+      const candidates=linked&&fresh.includes(linked)?[linked]:id?[]:fresh;
+      if(candidates.length!==1)return {status:'unowned_menu',extra:{fresh_menus:fresh.length}};
+      const items=[...candidates[0].querySelectorAll('[role="menuitem"],[role="menuitemradio"],[role="option"],button')].filter(visible);
+      const options=items.filter(el=>all.test(title(el)));
+      return options.length===1?{options}:{status:'missing_all_option',extra:{menu_labels:items.slice(0,8).map(el=>label(el).slice(0,120))}};
+    };
+    let found=look();
+    for(let n=0;n<5&&!found.options;n++){await wait(400);if(await stopped())return fail('paused',{paused:true});found=look();}
+    if(!found.options)return fail(found.status,{previous_label:before,...found.extra});
+    const options=found.options;
     const option=options[0];option.click();await wait(450);
     if(await stopped())return fail('paused',{paused:true});
     const after=sortControls();
